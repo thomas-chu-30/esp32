@@ -2,6 +2,8 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
+![TTGO T-Display showing Taipei weather at http://tdisplay.local/](assets/tdisplay-hero.jpg)
+
 Firmware for a **LILYGO TTGO T-Display** (ESP32 + 1.14" ST7789). It joins Wi-Fi, shows local weather on the LCD, and serves the same data on the LAN at `http://tdisplay.local/`.
 
 ## What this repo does

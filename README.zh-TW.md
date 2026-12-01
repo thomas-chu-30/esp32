@@ -2,6 +2,8 @@
 
 [English](README.md) | [繁體中文](README.zh-TW.md)
 
+![TTGO T-Display 顯示台北天氣與 http://tdisplay.local/](assets/tdisplay-hero.jpg)
+
 給 **LILYGO TTGO T-Display**（ESP32 + 1.14" ST7789）用的韌體。連上 Wi-Fi 後，在 LCD 顯示當地天氣，並在區網以 `http://tdisplay.local/` 提供同一份資料。
 
 ## 這個 repo 在做什麼
