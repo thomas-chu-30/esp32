@@ -10,6 +10,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WEATHER_CITY");
     println!("cargo:rerun-if-env-changed=WEATHER_LAT");
     println!("cargo:rerun-if-env-changed=WEATHER_LON");
+    println!("cargo:rerun-if-env-changed=WIFI_IP");
+    println!("cargo:rerun-if-env-changed=WIFI_GATEWAY");
+    println!("cargo:rerun-if-env-changed=WIFI_PREFIX");
+    println!("cargo:rerun-if-env-changed=WIFI_DNS");
+    println!("cargo:rerun-if-env-changed=MDNS_HOSTNAME");
 
     let mut from_file = load_dotenv(Path::new("wifi.env"));
 
@@ -42,8 +47,33 @@ fn main() {
     ])
     .unwrap_or_else(|| "121.53".to_string());
 
+    let static_ip = first_nonempty([std::env::var("WIFI_IP").ok(), from_file.remove("WIFI_IP")])
+        .unwrap_or_default();
+    let gateway = first_nonempty([
+        std::env::var("WIFI_GATEWAY").ok(),
+        from_file.remove("WIFI_GATEWAY"),
+    ])
+    .unwrap_or_default();
+    let prefix = first_nonempty([
+        std::env::var("WIFI_PREFIX").ok(),
+        from_file.remove("WIFI_PREFIX"),
+    ])
+    .unwrap_or_else(|| "24".to_string());
+    let dns = first_nonempty([std::env::var("WIFI_DNS").ok(), from_file.remove("WIFI_DNS")])
+        .unwrap_or_default();
+    let mdns_hostname = sanitize_hostname(first_nonempty([
+        std::env::var("MDNS_HOSTNAME").ok(),
+        from_file.remove("MDNS_HOSTNAME"),
+    ]));
+
     println!("cargo:warning=Wi-Fi SSID = {ssid}");
     println!("cargo:warning=Weather = {city} ({lat},{lon})");
+    if static_ip.is_empty() {
+        println!("cargo:warning=LAN IP = DHCP");
+    } else {
+        println!("cargo:warning=LAN IP = static {static_ip}/{prefix}");
+    }
+    println!("cargo:warning=mDNS = {mdns_hostname}.local");
 
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     std::fs::write(format!("{out}/wifi_ssid.txt"), &ssid).expect("write ssid");
@@ -51,6 +81,37 @@ fn main() {
     std::fs::write(format!("{out}/weather_city.txt"), &city).expect("write city");
     std::fs::write(format!("{out}/weather_lat.txt"), &lat).expect("write lat");
     std::fs::write(format!("{out}/weather_lon.txt"), &lon).expect("write lon");
+    std::fs::write(format!("{out}/wifi_ip.txt"), &static_ip).expect("write ip");
+    std::fs::write(format!("{out}/wifi_gateway.txt"), &gateway).expect("write gateway");
+    std::fs::write(format!("{out}/wifi_prefix.txt"), &prefix).expect("write prefix");
+    std::fs::write(format!("{out}/wifi_dns.txt"), &dns).expect("write dns");
+    std::fs::write(format!("{out}/mdns_hostname.txt"), &mdns_hostname).expect("write mdns");
+}
+
+fn sanitize_hostname(value: Option<String>) -> String {
+    let raw = value.unwrap_or_else(|| "tdisplay".to_string());
+    let mut out = String::new();
+    for ch in raw.chars() {
+        match ch {
+            'A'..='Z' => out.push(ch.to_ascii_lowercase()),
+            'a'..='z' | '0'..='9' | '-' => out.push(ch),
+            _ => {}
+        }
+        if out.len() == 24 {
+            break;
+        }
+    }
+    while out.starts_with('-') {
+        out.remove(0);
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "tdisplay".to_string()
+    } else {
+        out
+    }
 }
 
 fn first_nonempty<const N: usize>(values: [Option<String>; N]) -> Option<String> {

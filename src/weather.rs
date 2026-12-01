@@ -8,8 +8,8 @@ use embassy_net::{
 use embassy_time::{Duration, with_timeout};
 use embedded_graphics::{
     mono_font::{
-        ascii::{FONT_6X10, FONT_10X20, FONT_9X15_BOLD},
         MonoTextStyle,
+        ascii::{FONT_6X10, FONT_9X15_BOLD, FONT_10X20},
     },
     pixelcolor::Rgb565,
     prelude::*,
@@ -30,6 +30,7 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(12);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(8);
 pub type WeatherTcpState = TcpClientState<1, TCP_BUF, TCP_BUF>;
 
+#[derive(Clone)]
 pub struct Weather {
     pub temp_c: String<12>,
     pub condition: String<24>,
@@ -88,13 +89,16 @@ async fn fetch_inner(
     parse_open_meteo(text, place)
 }
 
-pub fn draw<D>(display: &mut D, weather: &Weather, ip: &str)
+pub fn draw<D>(display: &mut D, weather: &Weather, url: &str)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let _ = Rectangle::new(Point::new(0, 22), Size::new(LCD_W as u32, (LCD_H - 22) as u32))
-        .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
-        .draw(display);
+    let _ = Rectangle::new(
+        Point::new(0, 22),
+        Size::new(LCD_W as u32, (LCD_H - 22) as u32),
+    )
+    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
+    .draw(display);
 
     let temp_style = MonoTextStyle::new(&FONT_10X20, Rgb565::YELLOW);
     let _ = Text::new(weather.temp_c.as_str(), Point::new(8, 52), temp_style).draw(display);
@@ -106,33 +110,40 @@ where
     let _ = Text::new(weather.place.as_str(), Point::new(8, 90), place).draw(display);
 
     let meta = MonoTextStyle::new(&FONT_6X10, Rgb565::CSS_LIGHT_GRAY);
-    let _ = Text::new(ip, Point::new(8, 108), meta).draw(display);
+    let _ = Text::new(url, Point::new(8, 108), meta).draw(display);
     let _ = Text::new("L page  R refresh", Point::new(8, 124), meta).draw(display);
 }
 
-pub fn draw_status<D>(display: &mut D, title: &str, detail: &str)
+pub fn draw_status<D>(display: &mut D, title: &str, detail: &str, url: &str)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let _ = Rectangle::new(Point::new(0, 22), Size::new(LCD_W as u32, (LCD_H - 22) as u32))
-        .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
-        .draw(display);
+    let _ = Rectangle::new(
+        Point::new(0, 22),
+        Size::new(LCD_W as u32, (LCD_H - 22) as u32),
+    )
+    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
+    .draw(display);
 
     let title_style = MonoTextStyle::new(&FONT_9X15_BOLD, Rgb565::YELLOW);
     let _ = Text::new(title, Point::new(8, 48), title_style).draw(display);
     let detail_style = MonoTextStyle::new(&FONT_6X10, Rgb565::GREEN);
     let _ = Text::new(detail, Point::new(8, 70), detail_style).draw(display);
     let meta = MonoTextStyle::new(&FONT_6X10, Rgb565::CSS_LIGHT_GRAY);
+    let _ = Text::new(url, Point::new(8, 108), meta).draw(display);
     let _ = Text::new("L page  R refresh", Point::new(8, 124), meta).draw(display);
 }
 
-pub fn draw_wifi<D>(display: &mut D, ssid: &str, ip: &str, status: &str)
+pub fn draw_wifi<D>(display: &mut D, ssid: &str, url: &str, status: &str)
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let _ = Rectangle::new(Point::new(0, 22), Size::new(LCD_W as u32, (LCD_H - 22) as u32))
-        .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
-        .draw(display);
+    let _ = Rectangle::new(
+        Point::new(0, 22),
+        Size::new(LCD_W as u32, (LCD_H - 22) as u32),
+    )
+    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
+    .draw(display);
 
     let label = MonoTextStyle::new(&FONT_6X10, Rgb565::CSS_LIGHT_GRAY);
     let value = MonoTextStyle::new(&FONT_9X15_BOLD, Rgb565::CYAN);
@@ -141,7 +152,7 @@ where
     let _ = Text::new(ssid, Point::new(8, 54), value).draw(display);
     let _ = Text::new("status", Point::new(8, 72), label).draw(display);
     let _ = Text::new(status, Point::new(8, 88), value).draw(display);
-    let _ = Text::new(ip, Point::new(8, 108), label).draw(display);
+    let _ = Text::new(url, Point::new(8, 108), label).draw(display);
     let _ = Text::new("L page  R refresh", Point::new(8, 124), label).draw(display);
 }
 

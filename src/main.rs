@@ -7,12 +7,14 @@ use core::fmt::Write;
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
-use embassy_net::{Config as NetConfig, Runner, StackResources};
+use embassy_net::{
+    Config as NetConfig, Ipv4Address, Ipv4Cidr, Runner, StackResources, StaticConfigV4,
+};
 use embassy_time::{Duration, Timer};
 use embedded_graphics::{
     mono_font::{
-        ascii::{FONT_6X10, FONT_9X15_BOLD},
         MonoTextStyle,
+        ascii::{FONT_6X10, FONT_9X15_BOLD},
     },
     pixelcolor::Rgb565,
     prelude::*,
@@ -45,7 +47,9 @@ use mipidsi::{
 };
 
 mod buttons;
+mod mdns;
 mod weather;
+mod web;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -55,9 +59,50 @@ const WIFI_PASSWORD: &str = include_str!(concat!(env!("OUT_DIR"), "/wifi_passwor
 const WEATHER_CITY: &str = include_str!(concat!(env!("OUT_DIR"), "/weather_city.txt"));
 const WEATHER_LAT: &str = include_str!(concat!(env!("OUT_DIR"), "/weather_lat.txt"));
 const WEATHER_LON: &str = include_str!(concat!(env!("OUT_DIR"), "/weather_lon.txt"));
+const WIFI_IP: &str = include_str!(concat!(env!("OUT_DIR"), "/wifi_ip.txt"));
+const WIFI_GATEWAY: &str = include_str!(concat!(env!("OUT_DIR"), "/wifi_gateway.txt"));
+const WIFI_PREFIX: &str = include_str!(concat!(env!("OUT_DIR"), "/wifi_prefix.txt"));
+const WIFI_DNS: &str = include_str!(concat!(env!("OUT_DIR"), "/wifi_dns.txt"));
 
 fn wifi_credentials_set() -> bool {
     !matches!(WIFI_SSID, "" | "YOUR_SSID")
+}
+
+fn parse_ipv4(text: &str) -> Option<Ipv4Address> {
+    let mut parts = text.split('.');
+    let a = parts.next()?.parse().ok()?;
+    let b = parts.next()?.parse().ok()?;
+    let c = parts.next()?.parse().ok()?;
+    let d = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(Ipv4Address::new(a, b, c, d))
+}
+
+fn static_net_config() -> Option<StaticConfigV4> {
+    if WIFI_IP.is_empty() {
+        return None;
+    }
+    let ip = parse_ipv4(WIFI_IP)?;
+    let prefix: u8 = WIFI_PREFIX.parse().unwrap_or(24);
+    let gateway = if WIFI_GATEWAY.is_empty() {
+        Ipv4Address::new(ip.octets()[0], ip.octets()[1], ip.octets()[2], 1)
+    } else {
+        parse_ipv4(WIFI_GATEWAY)?
+    };
+    let dns = if WIFI_DNS.is_empty() {
+        gateway
+    } else {
+        parse_ipv4(WIFI_DNS)?
+    };
+    let mut cfg = StaticConfigV4 {
+        address: Ipv4Cidr::new(ip, prefix),
+        gateway: Some(gateway),
+        dns_servers: Default::default(),
+    };
+    let _ = cfg.dns_servers.push(dns);
+    Some(cfg)
 }
 
 /// LILYGO TTGO T-Display 1.14" ST7789（橫向 240×135）
@@ -107,9 +152,12 @@ impl LcdLog {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        let _ = Rectangle::new(Point::new(0, 22), Size::new(LCD_W as u32, (LCD_H - 22) as u32))
-            .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
-            .draw(display);
+        let _ = Rectangle::new(
+            Point::new(0, 22),
+            Size::new(LCD_W as u32, (LCD_H - 22) as u32),
+        )
+        .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK))
+        .draw(display);
 
         let style = MonoTextStyle::new(&FONT_6X10, Rgb565::GREEN);
         let start = if self.filled < VISIBLE_LINES {
@@ -302,13 +350,22 @@ async fn main(spawner: Spawner) -> ! {
     }
     lcd_log.draw(&mut display);
 
-    let net_config = NetConfig::dhcpv4(Default::default());
+    let net_config = match static_net_config() {
+        Some(cfg) => {
+            info!("使用靜態 IP {WIFI_IP}/{WIFI_PREFIX}");
+            NetConfig::ipv4_static(cfg)
+        }
+        None => {
+            info!("使用 DHCP");
+            NetConfig::dhcpv4(Default::default())
+        }
+    };
     let rng = Rng::new();
     let seed = (rng.random() as u64) << 32 | rng.random() as u64;
     let (stack, runner) = embassy_net::new(
         wifi_interface,
         net_config,
-        mk_static!(StackResources<5>, StackResources::<5>::new()),
+        mk_static!(StackResources<9>, StackResources::<9>::new()),
         seed,
     );
 
@@ -327,18 +384,24 @@ async fn main(spawner: Spawner) -> ! {
 
     lcd_log.push("connecting...");
     lcd_log.draw(&mut display);
-    info!("等待連上 {WIFI_SSID} 並取得 DHCP");
+    info!("等待連上 {WIFI_SSID}");
 
-    loop {
-        if let Some(v4) = stack.config_v4() {
-            lcd_log.push("connected");
-            lcd_log.push_fmt(format_args!("IP {}", v4.address));
-            lcd_log.draw(&mut display);
-            info!("已連上，IP = {}", v4.address);
-            break;
-        }
-        Timer::after(Duration::from_secs(1)).await;
+    stack.wait_link_up().await;
+    stack.wait_config_up().await;
+
+    if let Some(v4) = stack.config_v4() {
+        let ip = v4.address.address();
+        lcd_log.push("connected");
+        lcd_log.push_fmt(format_args!("IP {ip}"));
+        let mut site_url: String<LINE_CAP> = String::new();
+        mdns::write_site_url(&mut site_url, web::HTTP_PORT);
+        lcd_log.push(&site_url);
+        lcd_log.draw(&mut display);
+        info!("已連上，IP = {ip}，LAN 網站 {site_url}");
     }
+
+    web::start(&spawner, stack);
+    mdns::start(&spawner, stack);
 
     let tcp_state = mk_static!(weather::WeatherTcpState, weather::WeatherTcpState::new());
     let mut weather_url: String<192> = String::new();
@@ -354,14 +417,15 @@ async fn main(spawner: Spawner) -> ! {
 
     loop {
         let online = stack.config_v4();
-        let mut ip_line: String<LINE_CAP> = String::new();
-        let wifi_status = match &online {
-            Some(v4) => {
-                let _ = write!(ip_line, "IP {}", v4.address);
+        let ip = online.as_ref().map(|v4| v4.address.address());
+        let mut url_line: String<LINE_CAP> = String::new();
+        let wifi_status = match ip {
+            Some(_) => {
+                mdns::write_site_url(&mut url_line, web::HTTP_PORT);
                 "online"
             }
             None => {
-                let _ = ip_line.push_str("IP --");
+                mdns::write_site_url(&mut url_line, web::HTTP_PORT);
                 "offline"
             }
         };
@@ -375,7 +439,7 @@ async fn main(spawner: Spawner) -> ! {
                 Some(_) => {
                     if page == Page::Weather {
                         draw_header(&mut display, page.title());
-                        weather::draw_status(&mut display, "weather", "fetching...");
+                        weather::draw_status(&mut display, "weather", "fetching...", &url_line);
                     }
                     info!("抓取天氣 {WEATHER_CITY} {weather_url}");
                     match select(
@@ -411,17 +475,19 @@ async fn main(spawner: Spawner) -> ! {
             }
         }
 
+        web::publish(ip, last_weather.as_ref(), last_error.as_ref()).await;
+
         draw_header(&mut display, page.title());
         match page {
             Page::Weather => match last_weather.as_ref() {
-                Some(wx) => weather::draw(&mut display, wx, &ip_line),
+                Some(wx) => weather::draw(&mut display, wx, &url_line),
                 None => {
                     if let Some(err) = last_error.as_ref() {
-                        weather::draw_status(&mut display, "wx failed", err);
+                        weather::draw_status(&mut display, "wx failed", err, &url_line);
                     } else if online.is_none() {
-                        weather::draw_status(&mut display, "offline", "waiting wifi");
+                        weather::draw_status(&mut display, "offline", "waiting wifi", &url_line);
                     } else {
-                        weather::draw_status(&mut display, "weather", "no data");
+                        weather::draw_status(&mut display, "weather", "no data", &url_line);
                     }
                 }
             },
@@ -431,7 +497,7 @@ async fn main(spawner: Spawner) -> ! {
                 } else {
                     "(unset)"
                 };
-                weather::draw_wifi(&mut display, ssid, &ip_line, wifi_status);
+                weather::draw_wifi(&mut display, ssid, &url_line, wifi_status);
             }
         }
 
